@@ -5,6 +5,7 @@ import { PrismaClient } from '@coldtrace/database';
 import { simulatorService } from '../services/simulatorService.js';
 import { pubsub } from '../lib/pubsub.js';
 import { alertService } from '../services/alertService.js';
+import { getReadingStatus } from '../lib/readingStatus.js';
 import { createRequestLogger } from '@coldtrace/logger';
 
 // Helper function to calculate compliance rate
@@ -14,7 +15,8 @@ async function calculateComplianceRate(
   minTemp?: number | null,
   maxTemp?: number | null
 ): Promise<number> {
-  if (!minTemp || !maxTemp) return 100; // If no thresholds set, assume 100% compliance
+  // No thresholds set: assume 100% compliance. Compare to null, since 0 °C is a valid bound.
+  if (minTemp == null || maxTemp == null) return 100;
 
   const totalReadings = await prisma.reading.count({
     where: { deviceId },
@@ -33,34 +35,6 @@ async function calculateComplianceRate(
   });
 
   return Math.round((compliantReadings / totalReadings) * 100);
-}
-
-// Helper function to determine reading status
-function getReadingStatus(
-  temperature: number,
-  minTemp?: number | null,
-  maxTemp?: number | null,
-  battery?: number | null
-): string {
-  // Check temperature first (temperature excursions take precedence)
-  if (minTemp && maxTemp) {
-    const tempDiff = Math.max(
-      Math.abs(temperature - minTemp),
-      Math.abs(temperature - maxTemp)
-    );
-
-    if (temperature < minTemp || temperature > maxTemp) {
-      return tempDiff > 2 ? 'CRITICAL' : 'WARNING';
-    }
-  }
-
-  // Then check battery level (only if temperature is normal)
-  if (battery !== null && battery !== undefined) {
-    if (battery < 5) return 'CRITICAL'; // Very low battery - critical
-    if (battery < 20) return 'WARNING'; // Low battery - warning
-  }
-
-  return 'NORMAL';
 }
 
 // Custom DateTime scalar
