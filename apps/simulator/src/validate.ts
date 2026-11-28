@@ -61,7 +61,7 @@ async function checkPackageScripts() {
   console.log(chalk.blue('4. Checking package.json scripts...'));
   try {
     const pkg = await import('../package.json');
-    const requiredScripts = ['dev', 'start', 'test', 'verify'];
+    const requiredScripts = ['dev', 'dev:demo', 'start', 'test:quick'];
     const scripts = pkg.default.scripts as Record<string, string>;
     
     requiredScripts.forEach(script => {
@@ -77,10 +77,10 @@ async function checkPackageScripts() {
 
   console.log(chalk.green('\n✅ All validation checks passed!'));
   console.log(chalk.blue('\n📋 Next Steps:'));
-  console.log(chalk.gray('  1. Start the GraphQL backend: pnpm run backend:dev'));
-  console.log(chalk.gray('  2. Run the simulator: pnpm run dev'));
-  console.log(chalk.gray('  3. Run verification test: pnpm run test'));
-  console.log(chalk.gray('  4. Try interactive demo controls (e, b, o, r, s, q)'));
+  console.log(chalk.gray('  1. Start the backend: pnpm --filter @coldtrace/backend dev'));
+  console.log(chalk.gray('  2. Run the simulator: pnpm simulator:demo'));
+  console.log(chalk.gray('  3. Run the smoke test: pnpm simulator:test'));
+  console.log(chalk.gray('  4. Trigger demo scenarios from the dashboard\'s Simulator Controls'));
   console.log();
 }
 

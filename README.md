@@ -22,11 +22,11 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
 
 - 📊 **Real-time Dashboard** - Live temperature monitoring with interactive maps and device status cards
 - 🌡️ **Temperature Monitoring** - Tracks vaccine storage conditions (2-8°C) with automatic excursion detection
-- 🚨 **Alert System** - Real-time notifications for temperature excursions, low battery, and offline devices
-- 🎮 **Interactive Simulator** - Control IoT sensor behavior with power outages, batch arrivals, and temperature excursions
+- 🚨 **Alert System** - Real-time alerts for temperature excursions and low battery, with device status changes streamed live
+- 🎮 **Simulator Controls** - Trigger temperature excursions, low battery, device outages, and power outages from the dashboard
 - 🗺️ **Geographic Tracking** - Interactive Leaflet map showing device locations and real-time status
 - 📈 **Analytics Dashboard** - Historical trends, compliance rates, and device statistics
-- 🔄 **Real-time Updates** - GraphQL subscriptions for instant data synchronization
+- 🔄 **Real-time Updates** - GraphQL subscriptions fanned out through Redis PubSub
 - 🏗️ **Monorepo Architecture** - Scalable Turborepo structure with shared packages
 
 ## 🏛️ Architecture
@@ -42,15 +42,19 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
 │   Frontend     │      │      Backend         │   │    Simulator     │
 │   Next.js 15   │◄────►│   Apollo GraphQL     │◄──┤   Node.js CLI    │
 │   React 19     │      │   WebSocket Subs     │   │   IoT Emulator   │
-│   Port: 3000   │      │   Port: 4000         │   │   Interactive    │
+│   Port: 3000   │      │   Port: 4000         │   │   createReading  │
 └────────────────┘      └──────────┬───────────┘   └──────────────────┘
                                    │
-                        ┌──────────▼───────────┐
-                        │   PostgreSQL 17      │
-                        │   Prisma ORM         │
-                        │   Port: 5432         │
-                        └──────────────────────┘
+                      ┌────────────┴─────────────┐
+                      │                          │
+           ┌──────────▼───────────┐   ┌──────────▼───────────┐
+           │   PostgreSQL 17      │   │   Redis 7            │
+           │   Prisma ORM         │   │   PubSub fan-out     │
+           │   Port: 5432         │   │   Port: 6379         │
+           └──────────────────────┘   └──────────────────────┘
 ```
+
+The backend publishes each new reading, device status change, and alert to Redis, and every connected subscription client receives it over WebSocket.
 
 ### Tech Stack
 
@@ -68,7 +72,8 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
 
 - **Server:** Node.js with Express 5
 - **API:** Apollo Server (GraphQL)
-- **Real-time:** GraphQL Subscriptions (WebSocket)
+- **Real-time:** GraphQL Subscriptions (WebSocket, `graphql-ws`)
+- **PubSub:** Redis 7 via `graphql-redis-subscriptions` and ioredis
 - **Database:** PostgreSQL 17 + Prisma ORM
 - **Type Safety:** GraphQL Code Generator
 
@@ -76,7 +81,6 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
 
 - **Runtime:** Node.js with TypeScript
 - **GraphQL Client:** Apollo Client
-- **Interactive Controls:** Node.js readline
 - **Logging:** Chalk for colorized output
 
 #### Infrastructure
@@ -112,7 +116,7 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
    pnpm install
    ```
 
-3. **Start Docker services** (PostgreSQL + Adminer)
+3. **Start Docker services** (PostgreSQL, Redis, Adminer)
 
    ```bash
    pnpm docker:up
@@ -124,7 +128,7 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
    pnpm db:setup
    ```
 
-   This will run Prisma migrations and seed the database with sample devices.
+   This generates the Prisma client, pushes the schema to the database (`prisma db push`), and seeds sample devices.
 
 5. **Start all development servers**
 
@@ -134,27 +138,18 @@ ColdTrace is a full-stack cold chain monitoring platform designed to track vacci
 
 6. **Access the application**
    - 🌐 **Frontend:** http://localhost:3000
-   - 🔌 **GraphQL Playground:** http://localhost:4000/graphql
+   - 🔌 **GraphQL API (Apollo Sandbox in development):** http://localhost:4000/graphql
    - 🗄️ **Database Admin (Adminer):** http://localhost:8080
 
-### Optional: Run the Simulator
+### The Simulator
 
-The simulator generates realistic IoT sensor data and supports interactive demo controls.
+`pnpm dev` starts the simulator along with the other apps. To run it on its own:
 
 ```bash
-# From project root
 pnpm simulator:demo
-
-# Interactive controls:
-# e - Trigger temperature excursion
-# b - Simulate low battery
-# o - Take device offline
-# p - Power outage (all devices)
-# a - Batch arrival (3 devices online)
-# r - Reset all devices to normal
-# s - Show statistics
-# q - Quit
 ```
+
+It loads the devices from the backend and sends one reading per online device every `SIM_INTERVAL_MINUTES` (default 10). Demo scenarios are triggered from the **Simulator Controls** panel on the dashboard, which calls the backend's simulator mutations (see [Simulator Controls](#simulator-controls) below).
 
 ## 📁 Project Structure
 
@@ -176,15 +171,18 @@ ColdTrace/
 │   │   ├── src/
 │   │   │   ├── graphql/   # Schema, resolvers, context
 │   │   │   ├── services/  # Alert and simulator services
-│   │   │   └── lib/       # PubSub for subscriptions
+│   │   │   ├── lib/       # Redis PubSub, reading status rules
+│   │   │   └── test/      # Vitest unit tests
 │   │   └── package.json
 │   │
-│   └── simulator/         # IoT sensor simulator
-│       ├── src/
-│       │   ├── index.ts   # Main simulator logic
-│       │   ├── test.ts    # Verification tests
-│       │   └── validate.ts # Setup validation
-│       └── package.json
+│   ├── simulator/         # IoT sensor simulator
+│   │   ├── src/
+│   │   │   ├── index.ts   # Main simulator logic
+│   │   │   ├── test.ts    # Smoke test against a running stack
+│   │   │   └── validate.ts # Setup validation
+│   │   └── package.json
+│   │
+│   └── stress-test/       # Load tests for writes and subscription fan-out
 │
 ├── packages/              # Shared packages
 │   ├── database/          # Prisma schema and client
@@ -196,7 +194,7 @@ ColdTrace/
 │   └── tsconfig/          # Shared TypeScript configs
 │
 ├── scripts/               # Development scripts
-├── docker-compose.yml     # PostgreSQL + Adminer
+├── docker-compose.yml     # PostgreSQL, Redis, Adminer
 ├── turbo.json             # Turborepo configuration
 ├── pnpm-workspace.yaml    # pnpm workspace config
 └── README.md              # This file
@@ -209,14 +207,14 @@ ColdTrace/
 #### Root Level Commands
 
 ```bash
-pnpm dev                    # Start all dev servers (frontend, backend)
+pnpm dev                    # Start frontend, backend, and simulator
 pnpm build                  # Build all apps and packages
 pnpm lint                   # Run ESLint across workspace
-pnpm test                   # Run all tests
+pnpm test                   # Run all unit tests (Vitest)
 pnpm clean                  # Clean all build outputs
 
 # Docker Management
-pnpm docker:up              # Start PostgreSQL and Adminer
+pnpm docker:up              # Start PostgreSQL, Redis, and Adminer
 pnpm docker:down            # Stop Docker containers
 pnpm docker:reset           # Reset containers and volumes
 pnpm docker:logs            # View container logs
@@ -226,11 +224,16 @@ pnpm docker:db              # Connect to PostgreSQL CLI
 pnpm db:setup               # Initialize database with schema and seed data
 pnpm db:reset               # Reset database (drop + recreate + seed)
 
-# Simulator Controls
-pnpm simulator:demo         # Interactive simulator with keyboard controls
-pnpm simulator:dev          # Run simulator in development mode
-pnpm simulator:test         # Run simulator verification tests
+# Simulator
+pnpm simulator:demo         # Run the simulator
+pnpm simulator:dev          # Run the simulator with file watching
+pnpm simulator:test         # Smoke test against a running stack
 pnpm simulator:validate     # Validate simulator setup
+
+# Load tests (see apps/stress-test/README.md)
+pnpm stress:verify          # Check that a write reaches a subscriber
+pnpm stress:publisher       # createReading throughput and latency
+pnpm stress:subscriber      # Subscription fan-out to N clients
 ```
 
 #### Frontend Development
@@ -256,23 +259,27 @@ pnpm test                   # Run Vitest tests
 
 ### Environment Variables
 
-Create a `.env` file in the root directory:
+Each app reads its own env file from its own folder:
 
 ```bash
-# Database
+# packages/database/.env (Prisma, seed script, and the database client)
 DATABASE_URL="postgresql://coldtrace:password@localhost:5432/coldtrace"
 
-# Backend
+# apps/backend/.env
+DATABASE_URL="postgresql://coldtrace:password@localhost:5432/coldtrace"
 PORT=4000
-ALLOWED_ORIGINS="http://localhost:3000"
+ALLOWED_ORIGINS="http://localhost:3000"   # optional; replaces the built-in allowlist
+# Redis settings can be omitted locally: the backend defaults to localhost:6379,
+# which `pnpm docker:up` provides. Otherwise set REDIS_URL, or REDIS_HOST /
+# REDIS_PORT / REDIS_PASSWORD.
 
-# Frontend (Next.js)
+# apps/frontend/.env.local
 NEXT_PUBLIC_GRAPHQL_ENDPOINT="http://localhost:4000/graphql"
 NEXT_PUBLIC_GRAPHQL_WS_ENDPOINT="ws://localhost:4000/graphql"
 
-# Simulator
+# apps/simulator/.env
 GRAPHQL_ENDPOINT="http://localhost:4000/graphql"
-SIM_INTERVAL_MINUTES=5
+SIM_INTERVAL_MINUTES=5   # default 10
 ```
 
 ### Database Management
@@ -295,47 +302,37 @@ pnpm docker:up
 ```bash
 cd packages/database
 
-# Generate Prisma Client
-pnpm generate
-
-# Create migration
-pnpm migrate:dev
-
-# Apply migrations
-pnpm migrate:deploy
-
-# Open Prisma Studio
-pnpm studio
-
-# Seed database
-pnpm seed
+pnpm db:generate            # Generate Prisma Client
+pnpm db:push                # Push schema.prisma to the database
+pnpm db:seed                # Seed sample devices
+pnpm db:studio              # Open Prisma Studio
 ```
 
 ## 🧪 Testing
 
-### Backend Tests
+### Unit Tests
 
 ```bash
+pnpm test                   # All Vitest suites (backend + logger)
+
 cd apps/backend
-pnpm test                   # Run all tests
+pnpm test                   # Backend only
 pnpm test:watch             # Watch mode
 ```
 
-### Simulator Verification
+The backend suite covers how readings are classified (NORMAL, WARNING, CRITICAL) against each device's temperature range and battery level. CI runs build, lint, and these tests on Node 18 and 20 for pushes and pull requests to `main`.
+
+### Simulator Smoke Test
 
 ```bash
-pnpm simulator:test         # Comprehensive verification test
+pnpm simulator:test
 ```
 
-The test suite validates:
+Needs Postgres and the backend running. It connects to the database, queries `getDevices` over GraphQL, and creates then deletes one test reading.
 
-- ✅ Database connectivity
-- ✅ GraphQL endpoint health
-- ✅ Device loading from backend
-- ✅ Reading creation frequency (every 5 seconds)
-- ✅ Temperature range validation (2-8°C for vaccines)
-- ✅ Device activity monitoring
-- ✅ Success rate tracking
+### Load Tests
+
+`apps/stress-test` measures `createReading` write throughput and latency, and subscription fan-out to many WebSocket clients. See its [README](./apps/stress-test/README.md).
 
 ## 📊 Features Deep Dive
 
@@ -345,9 +342,9 @@ The frontend provides a comprehensive monitoring interface:
 
 - **Map View**: Interactive Leaflet map with device markers color-coded by status
 - **Device Grid**: Live cards showing temperature, battery, and connectivity status
-- **Alert System**: Real-time toast notifications for critical events
+- **Alert System**: Real-time toast notifications for new alerts
 - **Analytics Page**: Historical trends, compliance rates, and statistical analysis
-- **Settings Page**: Device configuration and alert preferences
+- **Simulator Controls**: Buttons that trigger demo scenarios on the backend
 
 ### GraphQL API
 
@@ -371,29 +368,28 @@ The frontend provides a comprehensive monitoring interface:
 - `deviceStatusChanged` - Device connectivity changes
 - `alertCreated` - Instant alert notifications
 
-### Simulator Interactive Controls
+### Simulator Controls
 
-The simulator supports keyboard-driven scenario testing:
+Demo scenarios are GraphQL mutations on the backend. Where a mutation takes an optional `deviceId`, leaving it out picks a random device, except `returnToNormal`, which then resets every device that needs it.
 
-| Key | Action                | Description               |
-| --- | --------------------- | ------------------------- |
-| `e` | Temperature Excursion | Spike to 12°C (critical)  |
-| `b` | Low Battery           | Random device below 20%   |
-| `o` | Take Offline          | Random device disconnects |
-| `p` | Power Outage          | All devices go offline    |
-| `a` | Batch Arrival         | 3 devices come online     |
-| `r` | Reset                 | Return all to normal      |
-| `s` | Statistics            | Show runtime stats        |
-| `q` | Quit                  | Graceful shutdown         |
+| Mutation               | Effect                                                         | On dashboard |
+| ---------------------- | -------------------------------------------------------------- | ------------ |
+| `triggerExcursion`     | Writes a 12 °C reading (CRITICAL on a 2 to 8 °C device)        | Yes          |
+| `simulateLowBattery`   | Writes a reading with battery between 5% and 20%               | Yes          |
+| `takeDeviceOffline`    | Marks one device offline                                       | Yes          |
+| `simulatePowerOutage`  | Marks all online devices offline for 30 seconds                | Yes          |
+| `returnToNormal`       | Puts devices back online with a normal reading                 | Yes          |
+| `rechargeBattery`      | Sets one device's battery to 100%                              | Yes          |
+| `simulateBatchArrival` | Brings up to 3 offline devices online                          | API only     |
 
 ### Alert System
 
 Automatic alerts are generated for:
 
-- 🌡️ **Temperature Excursions** (outside 2-8°C range)
-- 🔋 **Low Battery** (below 20%)
-- 📡 **Device Offline** (connectivity lost)
-- ⚠️ **Connection Lost** (no readings for 2+ minutes)
+- 🌡️ **Temperature Excursions**: WARNING when a reading is up to 2 °C outside the device's range, CRITICAL beyond that
+- 🔋 **Low Battery**: below 20% (CRITICAL below 10%)
+
+Repeat alerts for the same device are suppressed for 5 minutes (temperature) or 60 minutes (battery). Devices going offline show up live through the `deviceStatusChanged` subscription, but no alert is raised for them; the `DEVICE_OFFLINE` and `CONNECTION_LOST` alert types exist in the schema and UI, but nothing generates them.
 
 Alerts support:
 
@@ -497,9 +493,9 @@ cd apps/simulator && pnpm install && pnpm build
 ### Real-time Features
 
 - **GraphQL Subscriptions** via WebSocket (`graphql-ws`)
-- **Apollo Server** with PubSub for event broadcasting
+- **Redis PubSub** (`graphql-redis-subscriptions`) for event broadcasting
 - **React hooks** for subscription management
-- **Optimistic updates** for instant UI feedback
+- **Alert state from subscriptions**: alert mutations don't patch the store directly; the subscription event they trigger does
 
 ### Performance Optimizations
 
@@ -514,13 +510,14 @@ cd apps/simulator && pnpm install && pnpm build
 - **Shared ESLint config** for code consistency
 - **Automated database seeding**
 - **Docker Compose** for local development
-- **Interactive simulator** for demo presentations
+- **Simulator plus dashboard controls** for demo scenarios
+- **CI** (GitHub Actions) runs build, lint, and unit tests on Node 18 and 20
 
 ## 📝 API Documentation
 
-### GraphQL Playground
+### Apollo Sandbox
 
-When running locally, access the GraphQL Playground at:
+When running locally, Apollo Server serves Apollo Sandbox for exploring the API at:
 
 ```
 http://localhost:4000/graphql
@@ -608,9 +605,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ## 📚 Additional Resources
 
 - [Docker Setup Guide](./README-Docker.md) - Detailed Docker development setup
-- [Simulator Documentation](./apps/simulator/README.md) - Simulator usage and controls
-- [API Documentation](./docs/api.md) _(if available)_
-- [Deployment Guide](./docs/deployment.md) _(if available)_
+- [Simulator Documentation](./apps/simulator/README.md) - Simulator usage and configuration
+- [Load Tests](./apps/stress-test/README.md) - Write throughput and subscription fan-out
 
 ---
 

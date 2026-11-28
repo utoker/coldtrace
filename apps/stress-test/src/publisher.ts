@@ -83,7 +83,6 @@ async function main() {
   console.log('  Throughput:', throughput.toFixed(2), 'createReading/sec');
   console.log('  Latency avg:', avg.toFixed(2), 'ms');
   console.log('  Latency p95:', p95.toFixed(2), 'ms');
-  console.log('\nResume-ready: "createReading throughput: ' + Math.round(throughput) + '/sec"');
 }
 
 main().catch((e) => {

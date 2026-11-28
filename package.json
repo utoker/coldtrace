@@ -30,7 +30,7 @@
     "simulator:demo": "pnpm --filter @coldtrace/simulator dev:demo",
     "simulator:dev": "pnpm --filter @coldtrace/simulator dev",
     "simulator:start": "pnpm --filter @coldtrace/simulator start",
-    "simulator:test": "pnpm --filter @coldtrace/simulator test",
+    "simulator:test": "pnpm --filter @coldtrace/simulator test:quick",
     "simulator:validate": "pnpm --filter @coldtrace/simulator validate",
     "stress:verify": "pnpm --filter @coldtrace/stress-test run verify",
     "stress:publisher": "pnpm --filter @coldtrace/stress-test run publisher",

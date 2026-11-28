@@ -36,6 +36,13 @@ This guide explains how to set up ColdTrace for local development using Docker.
 - **Password:** password
 - **Health checks:** Enabled with auto-restart
 
+### Redis 7
+
+- **Port:** 6379
+- **Used for:** PubSub behind the backend's GraphQL subscriptions
+- **Persistence:** Append-only file in the `coldtrace-redis-data` volume
+- **Health checks:** Enabled with auto-restart
+
 ### Adminer (Database Admin)
 
 - **URL:** http://localhost:8080

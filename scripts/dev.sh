@@ -16,15 +16,15 @@ echo -e "${YELLOW}💡 Note: Simulator will start automatically for real-time da
 echo ""
 
 # Start turbo dev and simulator in parallel
-# Run turbo dev in background and simulator in foreground for interactive controls
+# Run turbo dev in the background and the simulator in the foreground
 turbo run dev &
 TURBO_PID=$!
 
 # Give turbo a moment to start
 sleep 3
 
-# Start simulator with demo mode (interactive controls)
-echo -e "${BLUE}🎮 Starting simulator with interactive controls...${NC}"
+# Start the simulator
+echo -e "${BLUE}🎮 Starting simulator...${NC}"
 pnpm --filter @coldtrace/simulator dev:demo
 
 # If simulator exits, also stop turbo

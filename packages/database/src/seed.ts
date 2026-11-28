@@ -262,7 +262,7 @@ async function seed() {
   console.log(
     '   📱 Prisma Studio: pnpm --filter @coldtrace/database db:studio'
   );
-  console.log('   🗄️  GraphQL Playground: http://localhost:4000/graphql');
+  console.log('   🗄️  GraphQL API (Apollo Sandbox): http://localhost:4000/graphql');
 }
 
 seed()

@@ -57,7 +57,6 @@ async function main() {
   console.log('  Total messages: ', total);
   console.log('  Messages/sec:   ', perSec.toFixed(2));
   console.log('  Avg per client: ', avgPerSub.toFixed(2));
-  console.log('\nResume-ready: "subscription delivery: ' + Math.round(perSec) + ' messages/sec across ' + NUM_SUBSCRIBERS + ' clients"');
 }
 
 main().catch((e) => {

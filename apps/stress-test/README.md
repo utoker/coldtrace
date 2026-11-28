@@ -1,100 +1,78 @@
-# ColdTrace Stress Test
+# ColdTrace Load Test
 
-Verify Redis PubSub and measure real-time update throughput for resume metrics.
+Load-test scripts for the backend's write path and its Redis-backed subscription fan-out.
+
+| Script | Measures |
+|--------|----------|
+| `verify` | One-shot check that a `createReading` mutation reaches a `temperatureUpdates` subscriber (HTTP to backend to Redis PubSub to WebSocket). |
+| `publisher` | `createReading` write throughput and latency. `CONCURRENT` workers send mutations back to back for `DURATION_SECONDS` and report successful writes per second plus average and p95 round-trip latency. |
+| `subscriber` | Subscription fan-out. `NUM_SUBSCRIBERS` separate WebSocket clients each subscribe to `temperatureUpdates` and count the messages they receive. |
+
+## How fan-out adds up
+
+Every successful `createReading` is published once to the `TEMPERATURE_UPDATES` channel, and every unfiltered `temperatureUpdates` subscriber receives a copy. So:
+
+```
+messages delivered per second = writes per second × subscriber count
+```
+
+For example, 200 writes/sec with 50 subscribers is 10,000 messages delivered per second.
+
+The subscriber divides by its own window (60 s by default), which is longer than the publisher's (30 s by default), so its `Messages/sec` line will read lower than that formula. Compare totals instead: when the subscriber window covers the whole publisher run, `Total messages` should equal the publisher's `Success` count times `NUM_SUBSCRIBERS`.
 
 ## Prerequisites
 
-- Backend running (local or production, `api.coldtrace.app`) with Redis
-- Database seeded with at least one device: `pnpm db:setup` (includes seed)
+- Backend running with Redis (`pnpm docker:up` starts Postgres and Redis locally)
+- Database seeded with at least one device (`pnpm db:setup`)
+- Simulator stopped, so its readings don't add to the counts
 
-## Quick start (local)
+## Running it
 
 ```bash
-pnpm docker:up          # Postgres + Redis
-pnpm db:setup           # Migrate + seed
-pnpm --filter @coldtrace/backend dev   # Backend (in one terminal)
-pnpm stress:verify      # In another terminal
+pnpm docker:up                          # Postgres + Redis
+pnpm db:setup                           # Schema + seed data
+pnpm --filter @coldtrace/backend dev    # Backend, in its own terminal
+
+pnpm stress:verify                      # Sanity check the PubSub path first
 ```
 
-## 1. Verify Redis PubSub
-
-Confirms subscriptions receive updates after `createReading`:
+Then run the load test in two terminals, starting the subscribers first:
 
 ```bash
-# Local
-pnpm stress:verify
-
-# Production
-GRAPHQL_HTTP_URL=https://api.coldtrace.app/graphql pnpm stress:verify
-```
-
-If `GRAPHQL_WS_URL` is not set, it is derived from `GRAPHQL_HTTP_URL` (http→ws, https→wss).  
-For production, the backend requires an `Origin` header on WebSocket connections. The stress-test sends `Origin: https://coldtrace.app` by default. If your backend's `ALLOWED_ORIGINS` does not include that, set `GRAPHQL_WS_ORIGIN` to an allowed origin (e.g. your Vercel frontend URL).
-
-## 2. Stress Test (Publisher + Subscriber)
-
-**Terminal 1 – Subscribers (start first):**
-
-```bash
-# Local, 60s, 20 clients
+# Terminal 1: 20 subscribers for 60 s (defaults)
 pnpm stress:subscriber
 
-# Production, 60s, 30 clients
-DURATION_SECONDS=60 NUM_SUBSCRIBERS=30 \
-  GRAPHQL_HTTP_URL=https://api.coldtrace.app/graphql \
-  pnpm stress:subscriber
+# Terminal 2: 50 concurrent writers for 30 s (defaults)
+pnpm stress:publisher
 ```
 
-**Terminal 2 – Publisher:**
+Override the defaults with environment variables, for example:
 
 ```bash
-# Local, 30s, 50 concurrent
-pnpm stress:publisher
-
-# Production, 30s, 80 concurrent
-DURATION_SECONDS=30 CONCURRENT=80 \
-  GRAPHQL_HTTP_URL=https://api.coldtrace.app/graphql \
-  pnpm stress:publisher
+NUM_SUBSCRIBERS=50 DURATION_SECONDS=90 pnpm stress:subscriber
+CONCURRENT=80 DURATION_SECONDS=60 pnpm stress:publisher
 ```
 
-### Env
+To test a remote backend, set `GRAPHQL_HTTP_URL=https://<host>/graphql`. The WebSocket URL is derived from it (`http` becomes `ws`, `https` becomes `wss`) unless `GRAPHQL_WS_URL` is set.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `GRAPHQL_HTTP_URL` | `http://localhost:4000/graphql` | GraphQL HTTP endpoint |
-| `GRAPHQL_WS_URL` | derived from `GRAPHQL_HTTP_URL` | GraphQL WebSocket endpoint |
-| `GRAPHQL_WS_ORIGIN` | `https://coldtrace.app` | Origin header for WebSocket (must be in backend ALLOWED_ORIGINS in production) |
-| `DURATION_SECONDS` | 30 (publisher), 60 (subscriber) | Test length |
-| `CONCURRENT` | 50 | Concurrent `createReading` workers (publisher) |
-| `NUM_SUBSCRIBERS` | 20 | Subscription clients (subscriber) |
+### WebSocket origin
 
-## 3. Resume Bullet and How to Back It Up
+The backend checks the `Origin` header on WebSocket connections, and Node's `ws` client doesn't send one by default, so these scripts send `Origin: https://coldtrace.app`. That origin is in the backend's built-in allowlist. If you set `ALLOWED_ORIGINS` on the backend, either include it or set `GRAPHQL_WS_ORIGIN` to an origin you do allow.
 
-### Suggested wording
+## Environment variables
 
-- **Strong (if you hit the numbers):**  
-  *"Architected a real-time IoT dashboard handling **X,000+** sensor updates/sec via GraphQL subscriptions and Redis PubSub, with sub-100ms p95 latency."*
+| Variable | Default | Used by |
+|----------|---------|---------|
+| `GRAPHQL_HTTP_URL` | `http://localhost:4000/graphql` | all |
+| `GRAPHQL_WS_URL` | derived from `GRAPHQL_HTTP_URL` | `verify`, `subscriber` |
+| `GRAPHQL_WS_ORIGIN` | `https://coldtrace.app` | `verify`, `subscriber` |
+| `DURATION_SECONDS` | 30 (publisher), 60 (subscriber) | `publisher`, `subscriber` |
+| `CONCURRENT` | 50 | `publisher` |
+| `NUM_SUBSCRIBERS` | 20 | `subscriber` |
 
-- **Conservative:**  
-  *"Architected a real-time IoT dashboard with GraphQL subscriptions and Redis PubSub, supporting **50+** concurrent subscription clients and **X,000** createReading/sec throughput."*
+## Reading the output
 
-Use the **publisher’s “Throughput: X createReading/sec”** as the main “updates/sec” number.  
-Use **subscriber’s “Messages/sec”** as “subscription delivery” (messages delivered to all clients).
-
-### How to back it up
-
-1. **Screenshot or log** of `pnpm stress:publisher` and `pnpm stress:subscriber` with:
-   - Throughput (createReading/sec)
-   - Latency (avg, p95)
-   - Messages/sec and number of subscribers
-2. **One-line note** in a `docs/` or `stress-test/` file, e.g.:
-   - *"Stress test on [date]: createReading throughput X/sec, N subscribers, Y messages/sec. Backend: self-hosted Pi, Redis PubSub."*
-3. In interviews: describe the flow (createReading → Redis PubSub → WebSocket subscribers) and that you ran the included stress-test scripts to get the numbers.
-
-### Interpreting results
-
-- **Publisher throughput** = `createReading` mutations per second (backend + DB + Redis publish).
-- **Subscriber messages/sec** = `createReading/sec × NUM_SUBSCRIBERS` (each createReading is pushed to every subscriber).
-- For a “10,000+ updates/sec” style claim, use **publisher throughput**; “updates” = new readings. If you have 50 subscribers and 200 createReading/sec, you can also say “10,000 subscription messages/sec” (200×50).
-
-Run against **production (`api.coldtrace.app`)** for the most realistic numbers; local runs can be higher (no network, shared machine).
+- **Throughput** (publisher): successful `createReading` mutations divided by `DURATION_SECONDS`. Each one covers the device lookup, the reading insert, the device battery update, and the Redis publish. The generated readings stay between 2 and 8 °C with battery between 50 and 100%, so against the seeded devices (all 2 to 8 °C) no alerts are created during a run.
+- **Latency avg / p95** (publisher): client-side round trip per successful mutation, so it includes network time. Local runs skip the network hop but share one machine between the load generator and the backend, so they aren't directly comparable to a remote run.
+- **Messages/sec** (subscriber): total messages received across all clients divided by the subscriber's window.
+- **Avg per client** (subscriber): should be close to the publisher's `Success` count if every client received every message.
