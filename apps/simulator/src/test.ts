@@ -1,46 +1,10 @@
+// Smoke test against a running stack: database connection, GraphQL endpoint,
+// and a create/delete round trip for one reading.
+// @coldtrace/database loads DATABASE_URL from packages/database/.env.
 import { prisma } from '@coldtrace/database';
 
-// NO dotenv.config() needed - we get DATABASE_URL from GitHub Actions secrets!
-
-console.log("🚀 Test script starting...");
-console.log("🚀 Current working directory:", process.cwd());
-console.log("🚀 Process ID:", process.pid);
-console.log("🚀 Node version:", process.version);
-
-// ALWAYS show debugging information FIRST
-console.log("🔍 DEBUGGING: Checking ALL environment variables...");
-console.log("🔍 Available environment variables:");
-console.log(Object.keys(process.env).sort().join(", "));
-console.log("🔍 Looking for DATABASE_URL in all possible forms...");
-const dbVars = Object.keys(process.env).filter(key => key.includes("DATABASE") || key.includes("DB"));
-console.log("🔍 Database-related vars:", dbVars);
-console.log("🔍 All environment variables:");
-for (const [key, value] of Object.entries(process.env)) {
-  console.log(`  ${key}: ${value}`);
-}
-
-console.log("🚀 Environment check:");
-console.log("🚀 All env vars with DATABASE:", Object.keys(process.env).filter(key => key.includes("DATABASE")));
-console.log("🚀 DATABASE_URL from process.env:", process.env.DATABASE_URL ? "EXISTS" : "NOT EXISTS");
-if (process.env.DATABASE_URL) {
-  console.log("🚀 DATABASE_URL length:", process.env.DATABASE_URL.length);
-  console.log("🚀 DATABASE_URL starts with:", process.env.DATABASE_URL.substring(0, 30));
-}
-
 if (!process.env.DATABASE_URL) {
-  console.log('❌ DATABASE_URL environment variable is not set');
-  console.log('This should come from GitHub Actions secrets!');
-  console.log('');
-  console.log('🔍 Available environment variables:');
-  console.log(Object.keys(process.env).sort().join(", "));
-  console.log('🔍 Looking for DATABASE_URL in all possible forms...');
-  const dbVars = Object.keys(process.env).filter(key => key.includes("DATABASE") || key.includes("DB"));
-  console.log('🔍 Database-related vars:', dbVars);
-  console.log('🔍 All environment variables:');
-  for (const [key, value] of Object.entries(process.env)) {
-    console.log(`  ${key}: ${value}`);
-  }
-  
+  console.log('❌ DATABASE_URL is not set (expected in packages/database/.env)');
   process.exit(1);
 }
 
@@ -80,7 +44,7 @@ async function testGraphQLEndpoint() {
       body: JSON.stringify({
         query: `
           query {
-            devices {
+            getDevices {
               id
               name
               status
@@ -101,10 +65,10 @@ async function testGraphQLEndpoint() {
     }
 
     console.log('✅ GraphQL endpoint test successful');
-    console.log(`✅ Found ${data.data.devices.length} devices via GraphQL`);
+    console.log(`✅ Found ${data.data.getDevices.length} devices via GraphQL`);
     
   } catch (error) {
-    console.log('⚠️ GraphQL endpoint test failed (this is expected in CI):');
+    console.log('⚠️ GraphQL endpoint test failed (is the backend running on :4000?):');
     console.log(error instanceof Error ? error.message : String(error));
   }
 }
